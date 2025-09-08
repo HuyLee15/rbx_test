@@ -5,23 +5,38 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 )
 
 func main() {
 	logDay1 := "./data_log/06-09-2025.txt"
 	logDay2 := "./data_log/07-09-2025.txt"
 
-	// lấy data log từ file 1
-	customersDay1, err := readLogFile(logDay1)
-	if err != nil {
-		panic(err)
+	var wg sync.WaitGroup
+	resultChan := make(chan map[string]int, 2)
+
+	// chạy song song đọc 2 file
+	wg.Add(2)
+	go readLogFile(logDay1, &wg, resultChan)
+	go readLogFile(logDay2, &wg, resultChan)
+
+	wg.Wait()
+	close(resultChan)
+
+	results := []map[string]int{}
+	for r := range resultChan {
+		if r != nil {
+			results = append(results, r)
+		}
 	}
 
-	// lấy data log từ file 2
-	customersDay2, err := readLogFile(logDay2)
-	if err != nil {
-		panic(err)
+	if len(results) < 2 {
+		fmt.Println("Không đọc được đủ dữ liệu từ 2 file log.")
+		return
 	}
+
+	customersDay1 := results[0]
+	customersDay2 := results[1]
 
 	// Tìm khách hàng trung thành
 	loyalCustomers := []string{}
@@ -30,7 +45,7 @@ func main() {
 		if !exists {
 			continue
 		}
-		if len(pagesDay1) >= 2 && len(pagesDay2) >= 2 {
+		if pagesDay1 >= 2 && pagesDay2 >= 2 {
 			loyalCustomers = append(loyalCustomers, customerID)
 		}
 	}
@@ -46,10 +61,14 @@ func main() {
 	}
 }
 
-func readLogFile(filename string) (map[string]map[string]struct{}, error) {
+func readLogFile(filename string, wg *sync.WaitGroup, resultChan chan<- map[string]int) {
+	defer wg.Done()
+
 	file, err := os.Open(filename)
 	if err != nil {
-		return nil, err
+		fmt.Println("Error opening file:", filename, err)
+		resultChan <- nil
+		return
 	}
 	defer file.Close()
 
@@ -57,10 +76,9 @@ func readLogFile(filename string) (map[string]map[string]struct{}, error) {
 	scanner := bufio.NewScanner(file)
 
 	for scanner.Scan() {
-		line := scanner.Text()
-		parts := strings.Fields(line)
-		if len(parts) < 3 {
-			continue // bỏ qua dòng lỗi
+		parts := strings.Fields(scanner.Text())
+		if len(parts) != 3 {
+			continue
 		}
 		pageID := parts[1]
 		customerID := parts[2]
@@ -68,11 +86,18 @@ func readLogFile(filename string) (map[string]map[string]struct{}, error) {
 		if _, ok := customers[customerID]; !ok {
 			customers[customerID] = make(map[string]struct{})
 		}
-		customers[customerID][pageID] = struct{}{}
+
+		// chỉ lưu tối đa 2 page -> đạt điều kiện trung thành
+		if len(customers[customerID]) < 2 {
+			customers[customerID][pageID] = struct{}{}
+		}
 	}
 
-	if err := scanner.Err(); err != nil {
-		return nil, err
+	// gom kết quả vào map đơn giản hơn
+	result := make(map[string]int)
+	for cid, pages := range customers {
+		result[cid] = len(pages)
 	}
-	return customers, nil
+
+	resultChan <- result
 }
